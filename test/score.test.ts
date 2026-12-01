@@ -338,6 +338,73 @@ describe("spam rules scorer", () => {
     )).toEqual({ mode: "tag", threshold: 60 });
   });
 
+  it("keeps the same unrelated hosts as the linear subject scan's previous expression", () => {
+  const sender = "hello@vendor.example.net";
+  const subjects = [
+    "Downtime at mcp.customer.example",
+    "Downtime at FOO.BAR",
+    "Downtime at foo.bar-baz.com",
+    "Downtime at foo.bar_baz.com",
+    "Downtime at a.b",
+    "Downtime at vendor.example.net",
+    "Downtime at sub.vendor.example.net",
+    "Downtime at example.net",
+    "outage near (mcp.customer.example).",
+    "is down",
+  ];
+  for (const subject of subjects) {
+    const scored = scoreSpam(message({
+      from: sender,
+      subject,
+      text: "We noticed this. Got 15 minutes?",
+    }));
+    const hosts = subject.match(/\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b/gi) ?? [];
+    const senderDomain = "vendor.example.net";
+    const expected = hosts.some((host) => {
+      const normalized = host.toLowerCase().replace(/\.$/, "");
+      if (!normalized.includes(".")) return false;
+      if (normalized === senderDomain || normalized.endsWith(`.${senderDomain}`)) return false;
+      if (senderDomain.endsWith(`.${normalized}`)) return false;
+      return true;
+    });
+    expect(scored.reasons.includes("unrelated_incident"), subject).toBe(expected);
+  }
+});
+
+  it("does not treat hyphen-dot filler as an unrelated incident host", () => {
+    const filler = ("a-".repeat(20) + ".").repeat(30);
+    const scored = scoreSpam(message({
+      from: "hello@vendor.example.net",
+      subject: `Downtime ${filler}`,
+      text: "We noticed this. Got 15 minutes?",
+    }));
+    expect(scored.reasons).not.toContain("unrelated_incident");
+    expect(scored.reasons).toContain("outreach_opener");
+  });
+
+  it("still ignores an incident host on the sender's own domain", () => {
+    const scored = scoreSpam(message({
+      from: "hello@vendor.example.net",
+      subject: "Downtime at vendor.example.net",
+      text: "We noticed this. Got 15 minutes?",
+    }));
+    expect(scored.reasons).not.toContain("unrelated_incident");
+  });
+
+  it("scores an incident host in a long subject without quadratic backtracking", () => {
+    const filler = ("a-".repeat(20) + ".").repeat(1_200);
+    const started = performance.now();
+    const scored = scoreSpam(message({
+      from: "hello@vendor.example.net",
+      subject: `Downtime at mcp.customer.example ${filler}`,
+      text: "We noticed this. Got 15 minutes?",
+    }));
+    expect(performance.now() - started).toBeLessThan(200);
+    expect(scored.reasons).toContain("unrelated_incident");
+    expect(scored.reasons).toContain("outreach_opener");
+    expect(scored.reasons).toContain("meeting_ask");
+  }, 15_000);
+
   it("leaves the GTUBE string ham when the SpamAssassin add-on is not used", () => {
     const gtube = "XJS*C4JDBQADN1.NSBN3*2IDNEN*GTUBE-STANDARD-ANTI-UBE-TEST-EMAIL*C.34X";
     expect(scoreSpam(message({
