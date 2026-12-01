@@ -292,6 +292,73 @@ function domainListed(domain: string | null, rules: readonly string[]): boolean 
   });
 }
 
+// Same matches as /\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b/gi.
+// That expression backtracks on repeated hyphen-dot labels. This walk reads
+// each character a constant number of times and keeps the same host strings.
+function subjectHostnames(subject: string): string[] {
+  const hosts: string[] = [];
+  for (let index = 0; index < subject.length;) {
+    const scanned = scanSubjectHostname(subject, index);
+    if (scanned.best >= 0) hosts.push(subject.slice(index, scanned.best));
+    index = Math.max(scanned.frontier, index + 1);
+  }
+  return hosts;
+}
+
+function scanSubjectHostname(subject: string, index: number): { best: number; frontier: number } {
+  if (!asciiWordBoundary(subject, index) || !isHostLabelChar(subject[index])) {
+    return { best: -1, frontier: index + 1 };
+  }
+  let pos = index;
+  let seenDot = false;
+  let best = -1;
+  while (pos < subject.length) {
+    if (!isHostLabelChar(subject[pos])) break;
+    const runStart = pos;
+    while (pos < subject.length && isHostLabelChar(subject[pos])) pos += 1;
+    if (seenDot) {
+      let letters = 0;
+      for (let cursor = runStart; cursor < pos; cursor += 1) {
+        const char = subject[cursor];
+        if (!char || !isHostLetter(char)) break;
+        letters += 1;
+        if (letters >= 2 && asciiWordBoundary(subject, cursor + 1)) best = cursor + 1;
+      }
+    }
+    if (pos < subject.length && subject[pos] === ".") {
+      pos += 1;
+      seenDot = true;
+      if (pos >= subject.length || !isHostLabelChar(subject[pos])) break;
+      continue;
+    }
+    break;
+  }
+  return { best, frontier: Math.max(pos, index + 1) };
+}
+
+function isAsciiWord(char: string | undefined): boolean {
+  if (!char) return false;
+  const code = char.charCodeAt(0);
+  return (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || char === "_";
+}
+
+function isHostLabelChar(char: string | undefined): boolean {
+  if (!char) return false;
+  const code = char.charCodeAt(0);
+  return (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || char === "-";
+}
+
+function isHostLetter(char: string): boolean {
+  const code = char.charCodeAt(0);
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+}
+
+function asciiWordBoundary(value: string, index: number): boolean {
+  const left = index > 0 && isAsciiWord(value[index - 1]);
+  const right = index < value.length && isAsciiWord(value[index]);
+  return left !== right;
+}
+
 function marketingSubdomain(domain: string | null, recipientDomain: string): boolean {
   if (!domain) return false;
   const recipient = normalizeDomain(recipientDomain);
@@ -302,7 +369,7 @@ function marketingSubdomain(domain: string | null, recipientDomain: string): boo
 
 function unrelatedIncident(subject: string, senderDomain: string | null): boolean {
   if (!senderDomain || !INCIDENT_SUBJECT.test(subject)) return false;
-  const hosts = subject.match(/\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b/gi) ?? [];
+  const hosts = subjectHostnames(subject);
   return hosts.some((host) => {
     const normalized = normalizeDomain(host);
     if (!normalized.includes(".")) return false;
