@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.2.1
+
+- Security: score incident hosts in subjects in linear time (fixes quadratic regex on long subjects).
+
 ## 0.2.0
 
 - Optional SpamAssassin add-on at `@agent-post-office/spam-filter/spamassassin`. Rules are pinned to update channel r1939780. A GTUBE hit is always spam. A native score of 10 or more flags on its own. `postal-mime` 2.7.4 and `htmlparser2` 10.0.0 are optional peer dependencies. Core scoring is unchanged.
